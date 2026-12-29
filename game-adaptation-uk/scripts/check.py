@@ -7,6 +7,7 @@ python3 check.py <тека або файл .tsv> [--stop СТОП-ЛИСТ.tsv] 
 За ними перевіряється й форматування: пробіли на краях, переноси, особливі знаки.
 ВИНЯТКИ.tsv (лінія, id, причина) — рядки, де збіг зі стоп-листом хибний.
 ПОМИЛКА — треба виправити до збірки; УВАГА — переглянути очима. Код виходу 1, якщо є помилки.
+Для реплік позначає паузи (три крапки), яких не стільки чи які не там, де в оригіналі.
 Наприкінці — діагноз читабельності: довжина проти інших мов, частка важких фраз і прикметні слова, яких забагато
 (група «прикметне слово» у стоп-листі; далі — pack.py --only hard і --grep).
 """
@@ -71,6 +72,23 @@ def over(r, langs):
     """Українська помітно довша за всі мови (потрібні хоч дві інші)."""
     return len(langs) > 1 and vis(r.get('uk')) > cap(r, langs) + 2
 
+PAUSE = re.compile(r'\.{3}|…|[?!]\.\.')
+def pauses(t):
+    """Відносні місця пауз (три крапки) в рядку."""
+    t = (t or '').strip(); return [m.start() / max(1, len(t)) for m in PAUSE.finditer(t)]
+
+def pause_issue(r, langs):
+    """Пауз не стільки, як в оригіналі, або вони помітно не там. Мовчить, коли так само роблять дві інші мови."""
+    if '--' in r['uk'] and '---' not in r['uk'] and sum('--' not in r[x] for x in langs if (r.get(x) or '').strip()) >= 2:
+        return 'знак «--»: інші мови дають тут три крапки або тире'
+    pe, pu = pauses(r['en']), pauses(r['uk'])
+    other = [pauses(r.get(x)) for x in langs if (r.get(x) or '').strip()]
+    if len(pe) != len(pu):
+        if sum(len(p) == len(pu) for p in other) >= 2: return ''
+        return f'пауз (...) {len(pu)}, в оригіналі {len(pe)}'
+    if len(r['uk']) >= 25 and any(abs(a - b) > 0.3 for a, b in zip(pe, pu)): return 'пауза не там, де в оригіналі'
+    return ''
+
 def hard(uk):
     """Фраза, яку важко сприйняти з першого разу: довге речення або три й більше ком, тире, двокрапок в одному реченні."""
     return any(len(x) > 105 or len(re.findall('[,;:—–]', x)) >= 3 for x in re.split(r'(?<=[.!?…])\s+|\\n|\n', SHOWN.sub('', uk or '')))
@@ -127,6 +145,8 @@ def main():
                 st['рядків'] += 1; st['en'] += vis(en); st['uk'] += vis(r['uk']); st['важких'] += hard(r['uk'])
                 for x in langs:
                     if (r.get(x) or '').strip(): st[x] += vis(r[x]); st['en:' + x] += vis(en)
+                w = pause_issue(r, langs)
+                if w: add('УВАГА', 'паузи не як в оригіналі', f'{w} | {r["uk"]}')
                 if over(r, langs): st['довших'] += 1; add('УВАГА', 'довше за всі інші мови', f'{vis(r["uk"])} зн., межа {cap(r, langs)}: {r["uk"]}')
             if not r.get('uk_f') and any(r.get(x + '_f') for x in langs): add('УВАГА', 'інші мови мають жіночий варіант, українська ні', r['uk'])
             same[(en, r.get('speaker') or '')][r['uk']].append(f'{line} {r["id"]}')
